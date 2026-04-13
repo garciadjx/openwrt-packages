@@ -1,0 +1,381 @@
+From e4b7d6e6de62b52015f581086213c80ff67ce8bd Mon Sep 17 00:00:00 2001
+From: Jose Manuel Garcia <c8rx6@ferrovial.com>
+Date: Tue, 31 Mar 2026 23:12:48 +0200
+Subject: [PATCH 34/37] introduce crypto backend abstraction
+
+---
+ src/common_auth.cpp                           |   2 +-
+ src/curl.cpp                                  |   2 +-
+ src/curl_util.cpp                             |   2 +-
+ src/mpu_util.cpp                              |   2 +-
+ src/s3fs.cpp                                  |   2 +-
+ src/s3fs_auth.h                               |  65 -----------
+ src/s3fs_crypto.h                             |  35 ++++++
+ ...enssl_auth.cpp => s3fs_crypto_openssl.cpp} | 101 ++----------------
+ src/s3fs_help.cpp                             |   2 +-
+ 9 files changed, 49 insertions(+), 164 deletions(-)
+ delete mode 100644 src/s3fs_auth.h
+ create mode 100644 src/s3fs_crypto.h
+ rename src/{openssl_auth.cpp => s3fs_crypto_openssl.cpp} (77%)
+
+diff --git a/src/common_auth.cpp b/src/common_auth.cpp
+index 08e633b..dd17c8c 100644
+--- a/src/common_auth.cpp
++++ b/src/common_auth.cpp
+@@ -20,7 +20,7 @@
+ 
+ #include <string>
+ 
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "string_util.h"
+ 
+ //-------------------------------------------------------------------
+diff --git a/src/curl.cpp b/src/curl.cpp
+index 39b3957..a44bd54 100644
+--- a/src/curl.cpp
++++ b/src/curl.cpp
+@@ -36,7 +36,7 @@
+ #include "curl.h"
+ #include "curl_share.h"
+ #include "curl_util.h"
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "s3fs_cred.h"
+ #include "s3fs_util.h"
+ #include "string_util.h"
+diff --git a/src/curl_util.cpp b/src/curl_util.cpp
+index 1d6b744..62dba10 100644
+--- a/src/curl_util.cpp
++++ b/src/curl_util.cpp
+@@ -27,7 +27,7 @@
+ #include "s3fs_logger.h"
+ #include "curl_util.h"
+ #include "string_util.h"
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "s3fs_cred.h"
+ 
+ using namespace std::string_literals;
+diff --git a/src/mpu_util.cpp b/src/mpu_util.cpp
+index 1bde74c..bd4be81 100644
+--- a/src/mpu_util.cpp
++++ b/src/mpu_util.cpp
+@@ -26,7 +26,7 @@
+ #include "mpu_util.h"
+ #include "curl.h"
+ #include "s3fs_xml.h"
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "string_util.h"
+ #include "s3fs_threadreqs.h"
+ 
+diff --git a/src/s3fs.cpp b/src/s3fs.cpp
+index 82ff0fd..9c63ab0 100644
+--- a/src/s3fs.cpp
++++ b/src/s3fs.cpp
+@@ -52,7 +52,7 @@
+ #include "sighandlers.h"
+ #include "s3fs_xml.h"
+ #include "string_util.h"
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "s3fs_cred.h"
+ #include "s3fs_help.h"
+ #include "s3fs_util.h"
+diff --git a/src/s3fs_auth.h b/src/s3fs_auth.h
+deleted file mode 100644
+index f8eba06..0000000
+--- a/src/s3fs_auth.h
++++ /dev/null
+@@ -1,65 +0,0 @@
+-/*
+- * s3fs - FUSE-based file system backed by Amazon S3
+- *
+- * Copyright(C) 2007 Randy Rizun <rrizun@gmail.com>
+- *
+- * This program is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU General Public License
+- * as published by the Free Software Foundation; either version 2
+- * of the License, or (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+- */
+-
+-#ifndef S3FS_AUTH_H_
+-#define S3FS_AUTH_H_
+-
+-#include <array>
+-#include <memory>
+-#include <string>
+-#include <sys/types.h>
+-
+-typedef std::array<unsigned char, 16> md5_t;
+-typedef std::array<unsigned char, 32> sha256_t;
+-
+-//-------------------------------------------------------------------
+-// Utility functions for Authentication
+-//-------------------------------------------------------------------
+-//
+-// in common_auth.cpp
+-//
+-std::string s3fs_get_content_md5(int fd);
+-std::string s3fs_sha256_hex_fd(int fd, off_t start, off_t size);
+-
+-//
+-// in xxxxxx_auth.cpp
+-//
+-const char* s3fs_crypt_lib_name();
+-bool s3fs_init_global_ssl();
+-bool s3fs_destroy_global_ssl();
+-bool s3fs_init_crypt_mutex();
+-bool s3fs_destroy_crypt_mutex();
+-std::unique_ptr<unsigned char[]> s3fs_HMAC(const void* key, size_t keylen, const unsigned char* data, size_t datalen, unsigned int* digestlen);
+-std::unique_ptr<unsigned char[]> s3fs_HMAC256(const void* key, size_t keylen, const unsigned char* data, size_t datalen, unsigned int* digestlen);
+-bool s3fs_md5(const unsigned char* data, size_t datalen, md5_t* result);
+-bool s3fs_md5_fd(int fd, off_t start, off_t size, md5_t* result);
+-bool s3fs_sha256(const unsigned char* data, size_t datalen, sha256_t* digest);
+-bool s3fs_sha256_fd(int fd, off_t start, off_t size, sha256_t* result);
+-
+-#endif // S3FS_AUTH_H_
+-
+-/*
+-* Local variables:
+-* tab-width: 4
+-* c-basic-offset: 4
+-* End:
+-* vim600: expandtab sw=4 ts=4 fdm=marker
+-* vim<600: expandtab sw=4 ts=4
+-*/
+diff --git a/src/s3fs_crypto.h b/src/s3fs_crypto.h
+new file mode 100644
+index 0000000..979cbca
+--- /dev/null
++++ b/src/s3fs_crypto.h
+@@ -0,0 +1,35 @@
++#ifndef S3FS_CRYPTO__H_
++#define S3FS_CRYPTO__H_
++
++#include <array>
++#include <memory>
++#include <string>
++#include <sys/types.h>
++
++typedef std::array<unsigned char, 16> md5_t;
++typedef std::array<unsigned char, 32> sha256_t;
++
++//
++// in common_auth.cpp
++//
++std::string s3fs_get_content_md5(int fd);
++std::string s3fs_sha256_hex_fd(int fd, off_t start, off_t size);
++
++const char* s3fs_crypt_lib_name();
++
++bool s3fs_init_global_ssl();
++bool s3fs_destroy_global_ssl();
++
++bool s3fs_init_crypt_mutex();
++bool s3fs_destroy_crypt_mutex();
++
++bool s3fs_md5(const unsigned char* data, size_t datalen, md5_t* result);
++bool s3fs_md5_fd(int fd, off_t start, off_t size, md5_t* result);
++
++std::unique_ptr<unsigned char[]> s3fs_HMAC(const void* key, size_t keylen, const unsigned char* data, size_t datalen, unsigned int* digestlen);
++std::unique_ptr<unsigned char[]> s3fs_HMAC256(const void* key, size_t keylen, const unsigned char* data, size_t datalen, unsigned int* digestlen);
++
++bool s3fs_sha256(const unsigned char* data, size_t datalen, sha256_t* digest);
++bool s3fs_sha256_fd(int fd, off_t start, off_t size, sha256_t* result);
++
++#endif // S3FS_CRYPTO__H_
+\ No newline at end of file
+diff --git a/src/openssl_auth.cpp b/src/s3fs_crypto_openssl.cpp
+similarity index 77%
+rename from src/openssl_auth.cpp
+rename to src/s3fs_crypto_openssl.cpp
+index 58c3588..3dafa0d 100644
+--- a/src/openssl_auth.cpp
++++ b/src/s3fs_crypto_openssl.cpp
+@@ -1,23 +1,3 @@
+-/*
+- * s3fs - FUSE-based file system backed by Amazon S3
+- *
+- * Copyright(C) 2007 Randy Rizun <rrizun@gmail.com>
+- *
+- * This program is free software; you can redistribute it and/or
+- * modify it under the terms of the GNU General Public License
+- * as published by the Free Software Foundation; either version 2
+- * of the License, or (at your option) any later version.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program; if not, write to the Free Software
+- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+- */
+-
+ #ifdef __clang__
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+ #endif
+@@ -36,9 +16,10 @@
+ #include <openssl/err.h>
+ #include <thread>
+ 
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ #include "s3fs_logger.h"
+ 
++
+ //-------------------------------------------------------------------
+ // Utility Function for version
+ //-------------------------------------------------------------------
+@@ -52,7 +33,7 @@ const char* s3fs_crypt_lib_name()
+ //-------------------------------------------------------------------
+ // Utility Function for global init
+ //-------------------------------------------------------------------
+-bool s3fs_init_global_ssl()
++bool s3fs_init_global_ssl() 
+ {
+     ERR_load_crypto_strings();
+ 
+@@ -68,13 +49,14 @@ bool s3fs_init_global_ssl()
+     return true;
+ }
+ 
+-bool s3fs_destroy_global_ssl()
++bool s3fs_destroy_global_ssl() 
+ {
+     EVP_cleanup();
+     ERR_free_strings();
+     return true;
+ }
+ 
++
+ //-------------------------------------------------------------------
+ // Utility Function for crypt lock
+ //-------------------------------------------------------------------
+@@ -170,6 +152,7 @@ bool s3fs_destroy_crypt_mutex()
+     return true;
+ }
+ 
++
+ //-------------------------------------------------------------------
+ // Utility Function for HMAC
+ //-------------------------------------------------------------------
+@@ -199,7 +182,7 @@ std::unique_ptr<unsigned char[]> s3fs_HMAC256(const void* key, size_t keylen, co
+     return s3fs_HMAC_RAW(key, keylen, data, datalen, digestlen, true);
+ }
+ 
+-#ifdef USE_OPENSSL_30
++
+ //-------------------------------------------------------------------
+ // Utility Function for MD5 (OpenSSL >= 3.0)
+ //-------------------------------------------------------------------
+@@ -282,65 +265,6 @@ bool s3fs_md5_fd(int fd, off_t start, off_t size, md5_t* result)
+     return true;
+ }
+ 
+-#else
+-//-------------------------------------------------------------------
+-// Utility Function for MD5 (OpenSSL < 3.0)
+-//-------------------------------------------------------------------
+-
+-// TODO: Does this fail on OpenSSL < 3.0 and we need to use MD5_CTX functions?
+-bool s3fs_md5(const unsigned char* data, size_t datalen, md5_t* digest)
+-{
+-    unsigned int digestlen = digest->size();
+-
+-    const EVP_MD* md    = EVP_get_digestbyname("md5");
+-    EVP_MD_CTX*   mdctx = EVP_MD_CTX_create();
+-    EVP_DigestInit_ex(mdctx, md, nullptr);
+-    EVP_DigestUpdate(mdctx, data, datalen);
+-    EVP_DigestFinal_ex(mdctx, digest->data(), &digestlen);
+-    EVP_MD_CTX_destroy(mdctx);
+-
+-    return true;
+-}
+-
+-bool s3fs_md5_fd(int fd, off_t start, off_t size, md5_t* result)
+-{
+-    MD5_CTX md5ctx;
+-    off_t   bytes;
+-
+-    if(-1 == size){
+-        struct stat st;
+-        if(-1 == fstat(fd, &st)){
+-            return false;
+-        }
+-        size = st.st_size;
+-    }
+-
+-    MD5_Init(&md5ctx);
+-
+-    for(off_t total = 0; total < size; total += bytes){
+-        std::array<char, 512> buf;
+-        bytes = std::min(static_cast<off_t>(buf.size()), (size - total));
+-        bytes = pread(fd, buf.data(), bytes, start + total);
+-        if(0 == bytes){
+-            // end of file
+-            break;
+-        }else if(-1 == bytes){
+-            // error
+-            S3FS_PRN_ERR("file read error(%d)", errno);
+-            return false;
+-        }
+-        MD5_Update(&md5ctx, buf.data(), bytes);
+-    }
+-
+-    MD5_Final(result->data(), &md5ctx);
+-
+-    return true;
+-}
+-#endif
+-
+-//-------------------------------------------------------------------
+-// Utility Function for SHA256
+-//-------------------------------------------------------------------
+ bool s3fs_sha256(const unsigned char* data, size_t datalen, sha256_t* digest)
+ {
+     const EVP_MD* md    = EVP_get_digestbyname("sha256");
+@@ -394,13 +318,4 @@ bool s3fs_sha256_fd(int fd, off_t start, off_t size, sha256_t* result)
+     EVP_MD_CTX_destroy(sha256ctx);
+ 
+     return true;
+-}
+-
+-/*
+-* Local variables:
+-* tab-width: 4
+-* c-basic-offset: 4
+-* End:
+-* vim600: expandtab sw=4 ts=4 fdm=marker
+-* vim<600: expandtab sw=4 ts=4
+-*/
++}
+\ No newline at end of file
+diff --git a/src/s3fs_help.cpp b/src/s3fs_help.cpp
+index 4129262..d008340 100644
+--- a/src/s3fs_help.cpp
++++ b/src/s3fs_help.cpp
+@@ -24,7 +24,7 @@
+ 
+ #include "common.h"
+ #include "s3fs_help.h"
+-#include "s3fs_auth.h"
++#include "s3fs_crypto.h"
+ 
+ //-------------------------------------------------------------------
+ // Contents
+-- 
+2.39.5
+

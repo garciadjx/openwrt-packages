@@ -1,0 +1,38 @@
+config mount 'main'
+	option enabled '0'
+
+	# Required
+	option bucket 'kinchowork'
+	option mountpoint '/mnt/s3/kinchowork'
+ 	# Enable this option rather than using .aws/credentials file	
+	# option passwd_file '/root/.passwd-s3fs'
+
+	# Endpoint / compatibility
+	option url 'https://s3-eu-west-1.amazonaws.com'
+	option use_path_request_style '1'
+
+	# Optional identity / permissions
+	option allow_other '0'
+	option uid ''
+	option gid ''
+	option umask ''
+
+	# Cache	
+	# option use_cache '0' # Disable fs cache 
+	option use_cache '1' # Enable cache choice. Must set cache_dir
+	option cache_dir '/mnt/ext/s3fs-cache'
+	option cache_dir '/tmp/s3fs'
+	option del_cache '1'
+
+	# Embedded-friendly tuning
+	option max_thread_count '1' # Beware this number acts as a multiplier of the cache requirements
+	option multipart_size '5'
+	option ensure_diskfree '64'
+	option free_space_ratio '0'
+	option max_stat_cache_size '1000'
+	option stat_cache_expire '60'
+
+	# Debug
+	option dbglevel 'info'
+	option curldbg '0'
+	option foreground '0'

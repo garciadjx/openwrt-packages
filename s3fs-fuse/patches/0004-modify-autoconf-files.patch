@@ -1,0 +1,154 @@
+From 937b451dc570d24ba43cf0cc5a3bfac9ce63e24f Mon Sep 17 00:00:00 2001
+From: Jose Manuel Garcia <c8rx6@ferrovial.com>
+Date: Tue, 31 Mar 2026 23:14:38 +0200
+Subject: [PATCH 37/37] modify autoconf files
+
+---
+ configure.ac    | 72 +++++++++++++++++++++++++++++++++++++++++++++++--
+ src/Makefile.am | 16 +++++++++--
+ 2 files changed, 84 insertions(+), 4 deletions(-)
+
+diff --git a/configure.ac b/configure.ac
+index b04fb5c..46b9c32 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -19,9 +19,9 @@
+ ######################################################################
+ dnl Process this file with autoconf to produce a configure script.
+ 
+-AC_PREREQ([2.69])
++AC_PREREQ([2.71])
+ AC_INIT([s3fs],[1.97])
+-AC_CONFIG_HEADER([config.h])
++AC_CONFIG_HEADERS([config.h])
+ 
+ AC_CANONICAL_TARGET
+ AM_INIT_AUTOMAKE([foreign])
+@@ -78,6 +78,54 @@ dnl ----------------------------------------------
+ auth_lib=na
+ nettle_lib=no
+ use_openssl_30=no
++wolfssl_lib=no
++mbedtls_lib=no
++
++dnl
++dnl wolfSSL library
++dnl
++AC_MSG_CHECKING([s3fs build with wolfSSL])
++AC_ARG_WITH(
++  wolfssl,
++  [AS_HELP_STRING([--with-wolfssl], [s3fs build with wolfSSL (default is no)])],
++  [
++    case "${withval}" in
++      yes)
++        AC_MSG_RESULT(yes)
++        AS_IF([test $auth_lib = na], [auth_lib=wolfssl],
++              [AC_MSG_ERROR([could not set wolfssl because another ssl library is already set])])
++        ;;
++      *)
++        AC_MSG_RESULT(no)
++        ;;
++    esac
++  ],
++  [AC_MSG_RESULT(no)]
++)
++
++
++dnl
++dnl MbedTLS library
++dnl
++AC_MSG_CHECKING([s3fs build with MbedTLS])
++AC_ARG_WITH(
++  mbedtls,
++  [AS_HELP_STRING([--with-mbedtls], [s3fs build with MbedTLS (default is no)])],
++  [
++    case "${withval}" in
++      yes)
++        AC_MSG_RESULT(yes)
++        AS_IF([test $auth_lib = na], [auth_lib=mbedtls],
++              [AC_MSG_ERROR([could not set mbedtls because another ssl library is already set])])
++        ;;
++      *)
++        AC_MSG_RESULT(no)
++        ;;
++    esac
++  ],
++  [AC_MSG_RESULT(no)]
++)
++
+ 
+ dnl
+ dnl nettle library
+@@ -201,6 +249,24 @@ dnl
+ 
+ AC_MSG_CHECKING([compile s3fs with])
+ case "${auth_lib}" in
++
++wolfssl)
++  AC_MSG_RESULT(wolfSSL)
++  PKG_CHECK_MODULES([DEPS], [fuse3 >= ${min_fuse_version} libcurl >= 7.0 libxml-2.0 >= 2.6 wolfssl])
++  ;;
++mbedtls)
++  AC_MSG_RESULT(mbedTLS)
++
++  PKG_CHECK_MODULES([DEPS], [fuse3 >= ${min_fuse_version} libcurl >= 7.0 libxml-2.0 >= 2.6])
++
++  AC_CHECK_HEADERS([mbedtls/md.h mbedtls/error.h],
++                   [],
++                   [AC_MSG_ERROR([mbedTLS headers not found])])
++
++  AC_CHECK_LIB([mbedcrypto], [mbedtls_md_info_from_type],
++               [DEPS_LIBS="$DEPS_LIBS -lmbedcrypto"],
++               [AC_MSG_ERROR([libmbedcrypto not found or missing required digest API])])
++  ;;
+ openssl)
+   AC_MSG_RESULT(OpenSSL)
+   AS_IF([test "$found_fuse_t" = "yes"],
+@@ -259,6 +325,8 @@ nss)
+   ;;
+ esac
+ 
++AM_CONDITIONAL([USE_SSL_WOLFSSL], [test "$auth_lib" = wolfssl])
++AM_CONDITIONAL([USE_SSL_MBEDTLS], [test "$auth_lib" = mbedtls])
+ AM_CONDITIONAL([USE_SSL_OPENSSL], [test "$auth_lib" = openssl])
+ AM_CONDITIONAL([USE_SSL_OPENSSL_30], [test "$use_openssl_30" = yes])
+ AM_CONDITIONAL([USE_SSL_GNUTLS], [test "$auth_lib" = gnutls -o "$auth_lib" = nettle])
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 317204c..5502ae8 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -59,8 +59,14 @@ s3fs_SOURCES = \
+     threadpoolman.cpp \
+     syncfiller.cpp \
+     common_auth.cpp
++if USE_SSL_WOLFSSL
++    s3fs_SOURCES += s3fs_crypto_wolfssl.cpp
++endif
++if USE_SSL_MBEDTLS
++    s3fs_SOURCES += s3fs_crypto_mbedtls.cpp
++endif
+ if USE_SSL_OPENSSL
+-    s3fs_SOURCES += openssl_auth.cpp
++    s3fs_SOURCES += s3fs_crypto_openssl.cpp
+ endif
+ if USE_SSL_GNUTLS
+     s3fs_SOURCES += gnutls_auth.cpp
+@@ -77,8 +83,14 @@ noinst_PROGRAMS = \
+     test_string_util
+ 
+ test_curl_util_SOURCES = common_auth.cpp curl_util.cpp string_util.cpp test_curl_util.cpp s3fs_global.cpp s3fs_logger.cpp
++if USE_SSL_WOLFSSL
++    test_curl_util_SOURCES += s3fs_crypto_wolfssl.cpp
++endif
++if USE_SSL_MBEDTLS
++    test_curl_util_SOURCES += s3fs_crypto_mbedtls.cpp
++endif
+ if USE_SSL_OPENSSL
+-    test_curl_util_SOURCES += openssl_auth.cpp
++    test_curl_util_SOURCES += s3fs_crypto_openssl.cpp
+ endif
+ if USE_SSL_GNUTLS
+     test_curl_util_SOURCES += gnutls_auth.cpp
+-- 
+2.39.5
+

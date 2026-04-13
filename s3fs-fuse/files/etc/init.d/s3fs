@@ -1,0 +1,210 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=15
+
+USE_PROCD=1
+PROG=/usr/bin/s3fs
+CONFIGFILE=/etc/config/s3fs
+
+. /lib/functions.sh
+. /lib/functions/procd.sh
+
+_service_started=0
+
+append_mount_opt() {
+	local var="$1"
+	local val="$2"
+
+	[ -n "$val" ] || return 0
+	eval "$var=\"\${$var:+\${$var} }-o $val\""
+}
+
+append_mount_flag() {
+	local var="$1"
+	local enabled="$2"
+	local flag="$3"
+
+	[ "$enabled" = "1" ] || return 0
+	eval "$var=\"\${$var:+\${$var} }-o $flag\""
+}
+
+validate_section() {
+	local section="$1"
+	local enabled bucket mountpoint
+
+	config_get_bool enabled "$section" enabled 0
+	if [ "$enabled" -ne 1 ]; then
+		logger -t s3fs "Section '$section' is disabled"
+		return 1
+	fi
+
+	config_get bucket "$section" bucket
+	config_get mountpoint "$section" mountpoint
+
+	[ -n "$bucket" ] || {
+		logger -t s3fs "Section '$section': missing bucket"
+		return 1
+	}
+
+	[ -n "$mountpoint" ] || {
+		logger -t s3fs "Section '$section': missing mountpoint"
+		return 1
+	}
+
+	[ -x "$PROG" ] || {
+		logger -t s3fs "s3fs binary not found: $PROG"
+		return 1
+	}
+
+	return 0
+}
+
+start_instance() {
+	local section="$1"
+	local bucket mountpoint passwd_file url
+	local use_path_request_style allow_other use_cache del_cache
+	local cache_dir tmpdir max_thread_count multipart_size multipart_threshold
+	local ensure_diskfree free_space_ratio max_stat_cache_size stat_cache_expire
+	local dbglevel curldbg foreground uid gid umask
+
+	logger -t s3fs "Evaluating section '$section'"
+
+	validate_section "$section" || return 0
+
+	config_get bucket "$section" bucket
+	config_get mountpoint "$section" mountpoint
+	config_get passwd_file "$section" passwd_file
+	config_get url "$section" url 'https://s3.amazonaws.com'
+
+	config_get_bool use_path_request_style "$section" use_path_request_style 1
+	config_get_bool allow_other "$section" allow_other 0
+	config_get_bool use_cache "$section" use_cache 0
+	config_get_bool del_cache "$section" del_cache 1
+	config_get_bool curldbg "$section" curldbg 0
+	config_get_bool foreground "$section" foreground 0
+
+	config_get uid "$section" uid
+	config_get gid "$section" gid
+	config_get umask "$section" umask
+
+	config_get cache_dir "$section" cache_dir '/tmp/s3fs'
+	config_get tmpdir "$section" tmpdir '/tmp'
+	config_get max_thread_count "$section" max_thread_count '1'
+	config_get multipart_size "$section" multipart_size '5'
+	config_get multipart_threshold "$section" multipart_threshold '25'
+	config_get ensure_diskfree "$section" ensure_diskfree ''
+	config_get free_space_ratio "$section" free_space_ratio ''
+	config_get max_stat_cache_size "$section" max_stat_cache_size '1000'
+	config_get stat_cache_expire "$section" stat_cache_expire '60'
+	config_get dbglevel "$section" dbglevel 'info'
+
+	mkdir -p "$mountpoint" || {
+		logger -t s3fs "Section '$section': cannot create mountpoint $mountpoint"
+		return 0
+	}
+
+	mkdir -p "$tmpdir" || {
+		logger -t s3fs "Section '$section': cannot create tmpdir $tmpdir"
+		return 0
+	}
+
+	if [ "$use_cache" = "1" ]; then
+		mkdir -p "$cache_dir" || {
+			logger -t s3fs "Section '$section': cannot create cache_dir $cache_dir"
+			return 0
+		}
+	fi
+
+	local opts=""
+	[ -n "$passwd_file" ] && append_mount_opt opts "passwd_file=$passwd_file"
+	append_mount_opt opts "url=$url"
+	append_mount_opt opts "tmpdir=$tmpdir"
+	append_mount_opt opts "max_thread_count=$max_thread_count"
+	append_mount_opt opts "multipart_size=$multipart_size"
+	append_mount_opt opts "multipart_threshold=$multipart_threshold"
+	append_mount_opt opts "max_stat_cache_size=$max_stat_cache_size"
+	append_mount_opt opts "stat_cache_expire=$stat_cache_expire"
+	append_mount_opt opts "dbglevel=$dbglevel"
+
+	[ -n "$uid" ] && append_mount_opt opts "uid=$uid"
+	[ -n "$gid" ] && append_mount_opt opts "gid=$gid"
+	[ -n "$umask" ] && append_mount_opt opts "umask=$umask"
+
+	append_mount_flag opts "$use_path_request_style" "use_path_request_style"
+	append_mount_flag opts "$allow_other" "allow_other"
+	append_mount_flag opts "$del_cache" "del_cache"
+	append_mount_flag opts "$curldbg" "curldbg"
+
+	if [ "$use_cache" = "1" ]; then
+		append_mount_opt opts "use_cache=$cache_dir"
+	fi
+
+	if [ -n "$ensure_diskfree" ] && [ -n "$free_space_ratio" ]; then
+		logger -t s3fs "Section '$section': both ensure_diskfree and free_space_ratio are set; using ensure_diskfree only"
+	fi
+
+	if [ -n "$ensure_diskfree" ]; then
+		append_mount_opt opts "ensure_diskfree=$ensure_diskfree"
+	elif [ -n "$free_space_ratio" ]; then
+		append_mount_opt opts "free_space_ratio=$free_space_ratio"
+	fi
+
+	procd_open_instance "$section"
+	procd_set_param command "$PROG" "$bucket" "$mountpoint"
+	procd_append_param command $opts
+
+	if [ "$foreground" = "1" ]; then
+		procd_append_param command -f
+	fi
+
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file "$CONFIGFILE"
+	procd_close_instance
+
+	if [ -n "$passwd_file" ]; then
+		logger -t s3fs "Started section '$section': bucket=$bucket mountpoint=$mountpoint passwd_file=$passwd_file"
+	else
+		logger -t s3fs "Started section '$section': bucket=$bucket mountpoint=$mountpoint credentials=default"
+	fi
+
+	_service_started=1
+}
+
+start_service() {
+	_service_started=0
+	config_load s3fs
+	config_foreach start_instance mount
+
+	if [ "$_service_started" -eq 0 ]; then
+		logger -t s3fs "No enabled and valid s3fs mount sections found"
+	fi
+}
+
+stop_instance() {
+	local section="$1"
+	local enabled mountpoint
+
+	config_get_bool enabled "$section" enabled 0
+	[ "$enabled" -eq 1 ] || return 0
+
+	config_get mountpoint "$section" mountpoint
+	[ -n "$mountpoint" ] || return 0
+
+	if mountpoint -q "$mountpoint" 2>/dev/null; then
+		umount "$mountpoint" 2>/dev/null || true
+		logger -t s3fs "Stopped section '$section': unmounted $mountpoint"
+	fi
+}
+
+stop_service() {
+	config_load s3fs
+	config_foreach stop_instance mount
+}
+
+service_triggers() {
+	procd_add_reload_trigger "s3fs"
+}
+
